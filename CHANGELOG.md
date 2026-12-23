@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## v2.7.0 (Released: December 18, 2026)
+
+- Detects Self Service+ by CFBundleIdentifier. Jamf Pro 11.25 custom branding can rename the SSP app bundle (for example "Example Self Service.app").
+
+---
+
 ## 🎉 v2.6.1 - Production Ready (Released: January 29, 2026)
 
 ### **Critical Bug Fixes:**

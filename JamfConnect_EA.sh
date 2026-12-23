@@ -1,27 +1,34 @@
 #!/bin/sh
 #
-# Extension Attribute: Jamf Connect Components
-# Author:       Ellie Romero
-# Version:      2.7.0
-# Last Update:  2026-12-18
+# JamfConnect_EA.sh
 #
-# Reports Jamf Connect components (JCMB, JCLW) and Self Service+ (SSP) across
-# legacy (<= 2.45.1) and modern (3.0+) architectures.
+# Author:   Ellie Romero (https://github.com/SudoSunshine)
+# Version:  2.7.0
+# Updated:  2026-12-18
+#
+# Extension Attribute: reports Jamf Connect components and Self Service+ across
+# legacy (<= 2.45.1) and modern (3.0+) releases.
 #
 #   JCMB  Jamf Connect Menu Bar (inside SSP 2.0+)
 #   JCLW  Jamf Connect Login Window (standalone 3.0+)
 #   SSP   Self Service+ (container for JCMB)
 #
-# Set REPORT_* and SHOW_* below to control output.
-# See README for full documentation and Smart Group examples.
+# Set REPORT_* and SHOW_* in section 1 to control output. See README for full
+# documentation and Smart Group examples.
 #
-# v2.7.0: Detect SSP by CFBundleIdentifier. Jamf Pro 11.25 custom branding can
-#         rename the SSP app bundle (e.g., "Example Self Service.app").
-
+# Run:      Jamf Pro Extension Attribute, or: sh JamfConnect_EA.sh
+# Requires: macOS. Uses only built-in tools (defaults, launchctl, security, mdfind, stat).
+# Parameters: none. Settings are in section 1.
+# Output:   One <result> line per reported component, for example:
+#           <result>JCMB SSP 2.0.1 (Active)</result>
+#
+# Exit codes:
+#   0  Always. The result is in the output.
 ################################################################################
-# Configuration
-################################################################################
 
+# ============================================================================
+# 1. Settings
+# ============================================================================
 # Components to report ("true" or "false")
 REPORT_JCMB="true"
 REPORT_JCLW="true"
@@ -45,26 +52,31 @@ CLASSIC_SS_PLIST="/Applications/Self Service.app/Contents/Info.plist"
 LEGACY_JC_PLIST="/Applications/Jamf Connect.app/Contents/Info.plist"
 JCLW_BUNDLE_PLIST="/Library/Security/SecurityAgentPlugins/JamfConnectLogin.bundle/Contents/Info.plist"
 
-################################################################################
-# 1. Helpers
-################################################################################
 
-# 1.1 version_gt V1 V2 : succeeds if V1 is newer than V2
+# ============================================================================
+# 2. Helpers
+# ============================================================================
+# 2.1 version_gt: return 0 if version V1 is newer than version V2.
+# Args: V1 V2.
 version_gt() {
   [ -n "$1" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" != "$1" ]
 }
 
-# 1.2 get_plist_value PLIST KEY : prints a plist key, or nothing if the file is missing
+# 2.2 get_plist_value: print one key from a plist, or nothing if the file is missing.
+# Args: plist path, key.
 get_plist_value() {
   [ -f "$1" ] && /usr/bin/defaults read "$1" "$2" 2>/dev/null
 }
 
-# 1.3 get_timestamp PLIST : prints the file's modification date (YYYY-MM-DD)
+# 2.3 get_timestamp: print the file's modification date as YYYY-MM-DD, or nothing if the file is
+#     missing.
+# Args: file path.
 get_timestamp() {
   [ -f "$1" ] && stat -f "%Sm" -t "%Y-%m-%d" "$1" 2>/dev/null
 }
 
-# 1.4 check_jcmb_active : prints "ssp", "legacy" or "none" for the loaded JCMB daemon
+# 2.4 check_jcmb_active: print the JCMB daemon state: ssp, legacy or none.
+# Checks the loaded launchd daemons.
 check_jcmb_active() {
   daemons="$(launchctl list 2>/dev/null)"
   if echo "$daemons" | grep -q "com.jamf.connect.daemon.ssp"; then
@@ -76,7 +88,8 @@ check_jcmb_active() {
   fi
 }
 
-# 1.5 check_jclw_active : prints "bundle", "legacy" or "none" for the registered JCLW
+# 2.5 check_jclw_active: print where the Login Window plug-in is registered: bundle, legacy or none.
+# Checks the system.login.console authorization right.
 check_jclw_active() {
   authdb="$(security authorizationdb read system.login.console 2>/dev/null)"
   if ! echo "$authdb" | grep -qi "JamfConnectLogin"; then
@@ -88,8 +101,9 @@ check_jclw_active() {
   fi
 }
 
-# 1.6 find_app_by_bundle_id BUNDLE_ID : prints the top-level /Applications path
-#     Spotlight first for speed; direct scan if Spotlight is off or stale.
+# 2.6 find_app_by_bundle_id: print the top-level /Applications path for a bundle ID. Args: bundle
+#     ID.
+# Spotlight first for speed; scans /Applications directly if Spotlight is off or stale.
 find_app_by_bundle_id() {
   bundle_id="$1"
   app="$(/usr/bin/mdfind "kMDItemCFBundleIdentifier == '$bundle_id'" -onlyin /Applications 2>/dev/null |
@@ -107,7 +121,7 @@ find_app_by_bundle_id() {
   [ -n "$app" ] && echo "$app"
 }
 
-# 1.7 resolve_ssp_paths : points the SSP paths at the app as it is named on disk
+# 2.7 resolve_ssp_paths: point the Self Service+ paths at the app as it is named on disk.
 resolve_ssp_paths() {
   ssp_app="$(find_app_by_bundle_id "$SSP_BUNDLE_ID")"
   if [ -n "$ssp_app" ]; then
@@ -116,30 +130,28 @@ resolve_ssp_paths() {
   fi
 }
 
-################################################################################
-# 2. Classifiers
-################################################################################
 
-# 2.1 classify_jcmb VERSION : "SSP" or "Classic"
+# 2.8 classify_jcmb: print SSP or Classic for a JCMB version. Args: version.
 classify_jcmb() {
   if version_gt "$1" "$THRESHOLD"; then echo "SSP"; else echo "Classic"; fi
 }
 
-# 2.2 classify_jclw VERSION : "Stand-alone" or "Classic"
+# 2.9 classify_jclw: print Stand-alone or Classic for a JCLW version. Args: version.
 classify_jclw() {
   if version_gt "$1" "$THRESHOLD"; then echo "Stand-alone"; else echo "Classic"; fi
 }
 
-################################################################################
-# 3. Evaluators
-################################################################################
 
-# 3.1 get_ssp_version : prints the Self Service+ app version
+# ============================================================================
+# 3. Evaluators
+# ============================================================================
+# 3.1 get_ssp_version: print the Self Service+ app version, or nothing if it is not installed.
 get_ssp_version() {
   get_plist_value "$SSP_APP_PLIST" CFBundleShortVersionString
 }
 
-# 3.2 evaluate_jcmb : prints the JCMB line
+# 3.2 evaluate_jcmb: print the JCMB line. Prefers the copy inside Self Service+, then the legacy
+#     app.
 evaluate_jcmb() {
   ssp_ver="$(get_plist_value "$SSP_MB_PLIST" CFBundleShortVersionString)"
   legacy_ver="$(get_plist_value "$LEGACY_JC_PLIST" CFBundleShortVersionString)"
@@ -196,7 +208,8 @@ evaluate_jcmb() {
   echo "$output"
 }
 
-# 3.3 evaluate_jclw : prints the JCLW line
+# 3.3 evaluate_jclw: print the JCLW line. Prefers the standalone Login Window plug-in, then the
+#     legacy app.
 evaluate_jclw() {
   bundle_ver="$(get_plist_value "$JCLW_BUNDLE_PLIST" CFBundleShortVersionString)"
   legacy_ver="$(get_plist_value "$LEGACY_JC_PLIST" CFBundleShortVersionString)"
@@ -252,7 +265,8 @@ evaluate_jclw() {
   echo "$output"
 }
 
-# 3.4 evaluate_ssp : prints the Self Service+ line
+# 3.4 evaluate_ssp: print the Self Service+ line, or the classic Self Service line if that is what
+#     is installed.
 evaluate_ssp() {
   ssp_ver="$(get_ssp_version)"
 
@@ -275,11 +289,11 @@ evaluate_ssp() {
   fi
 }
 
-################################################################################
-# 4. Main
-################################################################################
 
-# 4.1 append_line TEXT : adds TEXT to the output, one line per component
+# ============================================================================
+# 4. Main
+# ============================================================================
+# 4.1 append_line: add a line to the output. Args: text.
 append_line() {
   if [ -n "$lines" ]; then
     lines="$lines
